@@ -98,25 +98,36 @@ async function processMessage(
 export async function consumeWorkspaceCommands(
     channel: ConfirmChannel,
     handler: WorkspaceCommandHandler,
-): Promise<void> {
+): Promise<() => Promise<void>> {
     await channel.prefetch(1);
 
-    await channel.consume(
+    const pending = new Set<Promise<void>>();
+    const { consumerTag } = await channel.consume(
         WORKSPACE_COMMAND_QUEUE,
         (message) => {
             if (!message) {
+                process.emit("SIGTERM");
                 return;
             }
 
-            void processMessage(channel, message, handler).catch((error) => {
+            const delivery = processMessage(channel, message, handler).catch((error) => {
                 console.error(
                     "Workspace command delivery failed unexpectedly:",
                     error,
                 );
-            });
+                process.emit("SIGTERM");
+            }).finally(() => pending.delete(delivery));
+            pending.add(delivery);
         },
         { noAck: false },
     );
 
     console.log("Workspace command consumer started successfully");
+    return async () => {
+        try {
+            await channel.cancel(consumerTag);
+        } finally {
+            await Promise.allSettled(pending);
+        }
+    };
 }

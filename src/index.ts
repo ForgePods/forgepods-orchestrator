@@ -1,22 +1,67 @@
+import { createServer } from "node:http";
 import { env } from "./config/env.js";
-import { connectDatabase } from "./database/connectDB.js";
+import pool, { connectDatabase } from "./database/connectDB.js";
 import { startWorkspaceReconciler } from "./reconciliation/workspace-reconciler.js";
-import { connectRabbitMQ } from "./rabbitmq/connectRabbitMQ.js";
+import { closeRabbitMQ, connectRabbitMQ } from "./rabbitmq/connectRabbitMQ.js";
 import { consumeWorkspaceCommands } from "./rabbitmq/consumer.js";
-import { setupRabbitMQTopology } from "./rabbitmq/topology.js";
+import { closeRabbitMQChannel, setupRabbitMQTopology } from "./rabbitmq/topology.js";
 import { createWorkspaceCommandHandler } from "./workspaces/workspace-command-handler.js";
 import { workspaceCommandOperations } from "./workspaces/workspace-operations.js";
 
-await connectDatabase();
-const rabbitMQConnection = await connectRabbitMQ();
-const rabbitMQChannel = await setupRabbitMQTopology(rabbitMQConnection);
-const workspaceCommandHandler = createWorkspaceCommandHandler(
-    workspaceCommandOperations,
-);
+let ready = false;
+let stopping = false;
+let stopConsumer: (() => Promise<void>) | undefined;
+let stopReconciler: (() => Promise<void>) | undefined;
 
-await consumeWorkspaceCommands(rabbitMQChannel, workspaceCommandHandler);
+const health = createServer((request, response) => {
+    if (request.url === "/healthz") response.writeHead(200).end("alive");
+    else if (request.url === "/readyz") response.writeHead(ready ? 200 : 503).end(ready ? "ready" : "unavailable");
+    else response.writeHead(404).end();
+});
 
-startWorkspaceReconciler(workspaceCommandHandler, {
-    namespace: env.KUBERNETES_NAMESPACE,
-    intervalMs: env.RECONCILIATION_INTERVAL_SECONDS * 1_000,
+async function start() {
+    await connectDatabase();
+    if (stopping) return;
+    const connection = await connectRabbitMQ();
+    const channel = await setupRabbitMQTopology(connection);
+    if (stopping) return;
+    const handle = createWorkspaceCommandHandler(workspaceCommandOperations);
+    stopConsumer = await consumeWorkspaceCommands(channel, handle);
+    if (stopping) return;
+    stopReconciler = startWorkspaceReconciler(handle, {
+        namespace: env.KUBERNETES_NAMESPACE,
+        intervalMs: env.RECONCILIATION_INTERVAL_SECONDS * 1000,
+    }).stop;
+    ready = true;
+}
+
+async function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    ready = false;
+    const deadline = setTimeout(() => process.exit(1), 240_000);
+    deadline.unref();
+    await startup.catch(() => {});
+    const drained = await Promise.allSettled([stopConsumer?.(), stopReconciler?.()]);
+    if (drained.some(result => result.status === "rejected")) process.exitCode = 1;
+    for (const close of [closeRabbitMQChannel, closeRabbitMQ, () => pool.end()]) {
+        try {
+            await close();
+        } catch (error) {
+            console.error("Worker shutdown failed", error);
+            process.exitCode = 1;
+        }
+    }
+    health.close();
+    clearTimeout(deadline);
+}
+
+health.listen(env.HEALTH_PORT);
+const startup = start();
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+startup.catch(error => {
+    console.error("Worker startup failed", error);
+    process.exitCode = 1;
+    void shutdown();
 });

@@ -7,7 +7,8 @@ const pool = new pg.Pool({
 
 pool.on("error", (error) => {
     console.error("Unexpected database connection error:", error);
-    process.exit(1);
+    process.exitCode = 1;
+    process.emit("SIGTERM");
 });
 
 export async function connectDatabase(): Promise<void> {

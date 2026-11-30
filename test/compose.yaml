@@ -1,0 +1,25 @@
+name: forgepods-worker-test
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: test
+    ports: ["127.0.0.1:25432:5432"]
+    volumes:
+      - ../../forgepods-api/prisma/migrations/20260729161426_init/migration.sql:/docker-entrypoint-initdb.d/001.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  broker:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: worker
+      RABBITMQ_DEFAULT_PASS: test
+    ports: ["127.0.0.1:25672:5672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

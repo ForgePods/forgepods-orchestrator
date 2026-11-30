@@ -6,17 +6,15 @@ import {
     type WorkspaceRuntimeUpdate,
 } from "../database/workspace-repository.js";
 import {
-    waitForWorkspacePodDeleted,
     waitForWorkspacePodReady,
 } from "../kubernetes/workspace-readiness.js";
 import {
-    deleteWorkspaceResources,
-    ensureWorkspaceResources,
+    workspaceResources,
     type WorkspaceResourcesConfig,
 } from "../kubernetes/workspace-resources.js";
 import type { WorkspaceCommandOperations } from "./workspace-command-handler.js";
 
-const workspaceResourcesConfig: WorkspaceResourcesConfig = {
+export const workspaceResourcesConfig: WorkspaceResourcesConfig = {
     namespace: env.KUBERNETES_NAMESPACE,
     s3Bucket: env.WORKSPACE_S3_BUCKET,
     awsRegion: env.AWS_REGION,
@@ -60,8 +58,7 @@ async function markWorkspaceError(
 async function removeWorkspaceResources(
     context: WorkspaceContext,
 ): Promise<void> {
-    await deleteWorkspaceResources(context, env.KUBERNETES_NAMESPACE);
-    await waitForWorkspacePodDeleted(context, env.KUBERNETES_NAMESPACE);
+    await workspaceResources(context, workspaceResourcesConfig).remove();
 }
 
 async function startWorkspace(context: WorkspaceContext): Promise<void> {
@@ -70,12 +67,14 @@ async function startWorkspace(context: WorkspaceContext): Promise<void> {
     }
 
     try {
+        const resources = workspaceResources(context, workspaceResourcesConfig);
+        if (context.workspace.status === "ready" && (await resources.state()).ready) return;
         await updateRuntime(context, {
             status: "starting",
             errorMessage: null,
         });
 
-        await ensureWorkspaceResources(context, workspaceResourcesConfig);
+        await resources.ensure();
         await waitForWorkspacePodReady(
             context,
             env.KUBERNETES_NAMESPACE,
@@ -84,7 +83,7 @@ async function startWorkspace(context: WorkspaceContext): Promise<void> {
         const latestContext = await getWorkspaceContext(context.workspace.id);
 
         if (
-            !latestContext ||
+            !latestContext || latestContext.forge.status === "deleting" ||
             latestContext.workspace.desiredState !== "running"
         ) {
             if (latestContext) {
@@ -123,23 +122,7 @@ async function stopWorkspace(context: WorkspaceContext): Promise<void> {
         return;
     }
 
-    try {
-        await updateRuntime(context, {
-            status: "stopping",
-            errorMessage: null,
-        });
-
-        await removeWorkspaceResources(context);
-
-        await updateRuntime(context, {
-            status: "stopped",
-            errorMessage: null,
-            lastStoppedAt: new Date(),
-        });
-    } catch (error) {
-        await markWorkspaceError(context, error);
-        throw error;
-    }
+    await deleteWorkspace(context);
 }
 
 async function deleteWorkspace(context: WorkspaceContext): Promise<void> {

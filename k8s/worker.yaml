@@ -1,0 +1,30 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forgepods-orchestrator
+  namespace: forgepods
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forgepods-orchestrator
+  template:
+    metadata:
+      labels:
+        app: forgepods-orchestrator
+    spec:
+      serviceAccountName: forgepods-orchestrator
+      terminationGracePeriodSeconds: 250
+      containers:
+        - name: worker
+          image: forgepods-orchestrator:local
+          envFrom:
+            - secretRef:
+                name: forgepods-worker-env
+          env:
+            - name: HEALTH_PORT
+              value: "8081"
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8081}
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8081}

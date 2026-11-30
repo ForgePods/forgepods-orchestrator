@@ -4,7 +4,8 @@ import {
     listWorkspaceIdsForReconciliation,
     type WorkspaceContext,
 } from "../database/workspace-repository.js";
-import { getWorkspaceResourcesState } from "../kubernetes/workspace-resources.js";
+import { workspaceResourcesConfig } from "../workspaces/workspace-operations.js";
+import { workspaceResources } from "../kubernetes/workspace-resources.js";
 
 const DEFAULT_BATCH_SIZE = 100;
 
@@ -19,7 +20,7 @@ export type WorkspaceReconcilerOptions = {
 };
 
 export type WorkspaceReconciler = {
-    stop: () => void;
+    stop: () => Promise<void>;
 };
 
 function createCommand(
@@ -36,42 +37,13 @@ async function getReconciliationCommand(
     context: WorkspaceContext,
     namespace: string,
 ): Promise<WorkspaceCommands | null> {
-    if (
-        context.workspace.desiredState === "running" &&
-        context.workspace.status !== "ready"
-    ) {
-        return createCommand(context, "START_WORKSPACE");
+    const resources = workspaceResources(context, { ...workspaceResourcesConfig, namespace });
+    if (context.forge.status === "deleting" || context.workspace.desiredState === "stopped") {
+        if (context.workspace.status === "stopped" && !(await resources.state()).exists) return null;
+        return createCommand(context, context.forge.status === "deleting" ? "DELETE_WORKSPACE" : "STOP_WORKSPACE");
     }
-
-    if (
-        context.workspace.desiredState === "stopped" &&
-        context.workspace.status !== "stopped"
-    ) {
-        return createCommand(context, "STOP_WORKSPACE");
-    }
-
-    const resources = await getWorkspaceResourcesState(context, namespace);
-
-    if (context.workspace.desiredState === "running") {
-        const workspaceIsHealthy =
-            resources.podExists &&
-            resources.podReady &&
-            resources.serviceExists &&
-            resources.ingressExists;
-
-        return workspaceIsHealthy
-            ? null
-            : createCommand(context, "START_WORKSPACE");
-    }
-
-    const workspaceResourcesExist =
-        resources.podExists ||
-        resources.serviceExists ||
-        resources.ingressExists;
-
-    return workspaceResourcesExist
-        ? createCommand(context, "STOP_WORKSPACE")
-        : null;
+    if (context.workspace.status === "ready" && (await resources.state()).ready) return null;
+    return createCommand(context, "START_WORKSPACE");
 }
 
 async function reconcileWorkspace(
@@ -101,6 +73,7 @@ async function runReconciliationPass(
     namespace: string,
     batchSize: number,
     handleCommand: WorkspaceCommandHandler,
+    stopping: () => boolean,
 ): Promise<void> {
     let afterWorkspaceId: string | null = null;
 
@@ -111,6 +84,7 @@ async function runReconciliationPass(
         );
 
         for (const workspaceId of workspaceIds) {
+            if (stopping()) return;
             try {
                 await reconcileWorkspace(
                     workspaceId,
@@ -146,32 +120,35 @@ export function startWorkspaceReconciler(
     let stopped = false;
     let timer: NodeJS.Timeout | undefined;
 
+    let active: Promise<void>;
     const run = async () => {
         try {
             await runReconciliationPass(
                 options.namespace,
                 batchSize,
                 handleCommand,
+                () => stopped,
             );
         } catch (error) {
             console.error("Workspace reconciliation pass failed", error);
         } finally {
             if (!stopped) {
-                timer = setTimeout(run, options.intervalMs);
+                timer = setTimeout(() => { active = run(); }, options.intervalMs);
             }
         }
     };
 
     console.log("Workspace reconciler started successfully");
-    void run();
+    active = run();
 
     return {
-        stop: () => {
+        stop: async () => {
             stopped = true;
 
             if (timer) {
                 clearTimeout(timer);
             }
+            await active;
         },
     };
 }

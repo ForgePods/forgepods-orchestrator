@@ -22,6 +22,13 @@ async function runWorkspaceCommand(
         return;
     }
 
+    // API deletion contract: atomically mark Forge deleting and Workspace stopping.
+    // Keep both rows until the worker acknowledges cleanup by writing stopped.
+    if (context.forge.status === "deleting") {
+        await operations.deleteWorkspace(context);
+        return;
+    }
+
     switch (command.type) {
         case "START_WORKSPACE":
             await operations.startWorkspace(context);
@@ -30,7 +37,6 @@ async function runWorkspaceCommand(
             await operations.stopWorkspace(context);
             return;
         case "DELETE_WORKSPACE":
-            await operations.deleteWorkspace(context);
             return;
     }
 }

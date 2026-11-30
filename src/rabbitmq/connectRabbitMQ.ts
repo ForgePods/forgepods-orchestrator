@@ -21,7 +21,8 @@ export async function connectRabbitMQ(): Promise<ChannelModel> {
 
         if (!closing) {
             console.error("RabbitMQ connection closed unexpectedly");
-            process.exit(1);
+            process.exitCode = 1;
+            process.emit("SIGTERM");
         }
     });
 

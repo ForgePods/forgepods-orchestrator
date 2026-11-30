@@ -1,6 +1,19 @@
 import type { V1Pod } from "@kubernetes/client-node";
 import type { WorkspaceContext } from "../../database/workspace-repository.js";
 
+const uploadOptions = '--no-follow-symlinks --exclude "node_modules/*" --exclude "dist/*" --exclude "build/*" --exclude ".git/*"';
+export const uploadFiles = `aws s3 sync /data/files "$WORKSPACE_S3_URI" --delete ${uploadOptions}`;
+// A same-size edit can fall inside S3's timestamp resolution. Force the final file
+// copies, then propagate deletions while the editor is offline.
+export const finalUpload = [
+    "set -eu",
+    "if [ -f /data/restored ]; then",
+    `  aws s3 cp /data/files "$WORKSPACE_S3_URI" --recursive ${uploadOptions}`,
+    `  ${uploadFiles}`,
+    "fi",
+].join("\n");
+
+
 export const WORKSPACE_IDE_PORT = 8080;
 
 export type WorkspacePodConfig = {
@@ -59,7 +72,7 @@ export function buildWorkspacePod(
             volumes: [
                 {
                     name: "workspace",
-                    emptyDir: {},
+                    persistentVolumeClaim: { claimName: resourceName },
                 },
             ],
             initContainers: [
@@ -69,13 +82,21 @@ export function buildWorkspacePod(
                     imagePullPolicy: "IfNotPresent",
                     command: ["/bin/sh", "-c"],
                     args: [
-                        'aws s3 sync "$WORKSPACE_S3_URI" /workspace',
+                        [
+                            "set -eu",
+                            "if [ ! -f /data/restored ]; then",
+                            "  mkdir -p /data/files",
+                            '  aws s3 sync "$WORKSPACE_S3_URI" /data/files --delete',
+                            "  chown -R 1000:1000 /data/files",
+                            "  touch /data/restored",
+                            "fi",
+                        ].join("\n"),
                     ],
                     env: storageEnvironment,
                     volumeMounts: [
                         {
                             name: "workspace",
-                            mountPath: "/workspace",
+                            mountPath: "/data",
                         },
                     ],
                 },
@@ -105,6 +126,7 @@ export function buildWorkspacePod(
                         {
                             name: "workspace",
                             mountPath: "/workspace",
+                            subPath: "files",
                         },
                     ],
                 },
@@ -116,14 +138,9 @@ export function buildWorkspacePod(
                     args: [
                         [
                             "set -eu",
-                            "sync_workspace() {",
-                            '  aws s3 sync /workspace "$WORKSPACE_S3_URI" --delete --exclude "node_modules/*" --exclude "dist/*" --exclude "build/*" --exclude ".git/*"',
-                            "}",
-                            "trap 'sync_workspace; exit 0' TERM INT",
                             "while true; do",
-                            `  sleep ${syncIntervalSeconds} &`,
-                            "  wait $!",
-                            "  sync_workspace",
+                            `  sleep ${syncIntervalSeconds}`,
+                            `  ${uploadFiles}`,
                             "done",
                         ].join("\n"),
                     ],
@@ -131,7 +148,8 @@ export function buildWorkspacePod(
                     volumeMounts: [
                         {
                             name: "workspace",
-                            mountPath: "/workspace",
+                            mountPath: "/data",
+                            readOnly: true,
                         },
                     ],
                 },

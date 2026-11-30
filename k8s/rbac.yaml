@@ -28,6 +28,7 @@ rules:
     resources:
       - pods
       - services
+      - persistentvolumeclaims
     verbs:
       - get
       - list
