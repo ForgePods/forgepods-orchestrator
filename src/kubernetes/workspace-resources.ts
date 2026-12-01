@@ -140,6 +140,7 @@ export function workspaceResources(context: WorkspaceContext, config: WorkspaceR
                     labels: { ...pod.metadata?.labels, "app.kubernetes.io/name": "forgepods-flush" } },
                 spec: {
                     serviceAccountName: config.serviceAccountName,
+                    automountServiceAccountToken: false,
                     restartPolicy: "Never",
                     volumes: pod.spec!.volumes!,
                     containers: [{ ...sync, args: [finalUpload] }],

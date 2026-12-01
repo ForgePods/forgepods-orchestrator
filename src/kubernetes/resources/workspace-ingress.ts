@@ -3,7 +3,6 @@ import type { WorkspaceContext } from "../../database/workspace-repository.js";
 import {
     getWorkspaceLabels,
     getWorkspaceResourceName,
-    WORKSPACE_IDE_PORT,
 } from "./workspace-pod.js";
 
 export type WorkspaceIngressConfig = {
@@ -40,32 +39,18 @@ export function buildWorkspaceIngress(
         },
         spec: {
             ingressClassName: config.ingressClassName,
-            rules: [
-                {
-                    host: hostname,
-                    http: {
-                        paths: [
-                            {
-                                path: "/",
-                                pathType: "Prefix",
-                                backend: {
-                                    service: {
-                                        name: resourceName,
-                                        port: {
-                                            number: WORKSPACE_IDE_PORT,
-                                        },
-                                    },
-                                },
-                            },
-                        ],
-                    },
-                },
-            ],
+            rules: [hostname, "preview-" + hostname].map(host => ({
+                host,
+                http: { paths: [{
+                    path: "/", pathType: "Prefix",
+                    backend: { service: { name: "forgepods-api", port: { number: 80 } } },
+                }] },
+            })),
             ...(config.tlsSecretName
                 ? {
                       tls: [
                           {
-                              hosts: [hostname],
+                              hosts: [hostname, "preview-" + hostname],
                               secretName: config.tlsSecretName,
                           },
                       ],

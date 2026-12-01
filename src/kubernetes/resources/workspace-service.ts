@@ -34,6 +34,7 @@ export function buildWorkspaceService(
                     port: WORKSPACE_IDE_PORT,
                     targetPort: WORKSPACE_IDE_PORT,
                 },
+                { name: "preview", protocol: "TCP", port: 3000, targetPort: 3000 },
             ],
         },
     };

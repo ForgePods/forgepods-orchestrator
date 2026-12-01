@@ -64,9 +64,11 @@ export function buildWorkspacePod(
             name: resourceName,
             namespace: config.namespace,
             labels,
+            annotations: { "eks.amazonaws.com/skip-containers": "code-server" },
         },
         spec: {
             serviceAccountName: config.serviceAccountName,
+            automountServiceAccountToken: false,
             restartPolicy: "Always",
             terminationGracePeriodSeconds: 30,
             volumes: [
@@ -105,6 +107,9 @@ export function buildWorkspacePod(
                 {
                     name: "code-server",
                     image: context.template.workspaceImage,
+                    env: [{ name: "CS_DISABLE_PROXY", value: "1" }],
+                    securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } },
+                    resources: { requests: { cpu: "100m", memory: "256Mi" }, limits: { cpu: "1", memory: "1Gi" } },
                     imagePullPolicy: "IfNotPresent",
                     ports: [
                         {
