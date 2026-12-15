@@ -1,0 +1,11 @@
+# Apply as a strategic merge patch to the production worker Deployment.
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: WORKSPACE_RUNTIME_CLASS
+              value: forgepods-sandbox

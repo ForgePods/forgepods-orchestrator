@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "pnpm build && node --test test/final-upload.mjs test/worker.integration.mjs"
+    "test": "pnpm build && node --test test/workspace-security.mjs test/final-upload.mjs test/worker.integration.mjs"
   },
   "keywords": [],
   "author": "",

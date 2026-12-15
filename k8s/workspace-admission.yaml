@@ -1,0 +1,54 @@
+# Kubernetes 1.30+. Check the admitted Pod after credential injection webhooks run.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: workspace-credentials.forgepods.dev
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: workspace
+      expression: >-
+        object.spec.serviceAccountName == 'forgepods-workspace' ||
+        object.spec.containers.exists(c, c.name == 'code-server')
+  validations:
+    - expression: >-
+        has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+        (!has(object.spec.shareProcessNamespace) || !object.spec.shareProcessNamespace)
+      message: Workspace pods require private namespaces and disabled automatic service account tokens.
+    - expression: >-
+        object.spec.containers.filter(c, c.name == 'code-server').all(c,
+          (!has(c.envFrom) || c.envFrom.size() == 0) &&
+          (!has(c.env) || c.env.all(e, e.name == 'CS_DISABLE_PROXY' && !has(e.valueFrom))) &&
+          (!has(c.volumeDevices) || c.volumeDevices.size() == 0) &&
+          c.volumeMounts.all(m,
+            (m.name == 'workspace' && m.mountPath == '/workspace' && m.subPath == 'files') ||
+            (m.name == 'editor-home' && m.mountPath == '/home/node') ||
+            (m.name == 'editor-tmp' && m.mountPath == '/tmp')
+          ))
+      message: Only the editor settings, project files and private scratch directories may reach code-server.
+    - expression: >-
+        object.spec.volumes.all(v,
+          (v.name != 'workspace' || has(v.persistentVolumeClaim)) &&
+          (!(v.name in ['editor-home','editor-tmp']) || has(v.emptyDir)))
+      message: Editor mounts must use the project PVC and isolated empty directories.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: workspace-credentials.forgepods.dev
+spec:
+  policyName: workspace-credentials.forgepods.dev
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: forgepods

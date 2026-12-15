@@ -79,6 +79,7 @@ test("worker lifecycle with PostgreSQL, RabbitMQ and simulated Kubernetes", {tim
     let output = "";
     async function boot() {
         worker = spawn(process.execPath, ["dist/index.js"], {env: {...process.env,
+            NODE_ENV: "production", WORKSPACE_RUNTIME_CLASS: "forgepods-sandbox",
             DATABASE_URL: database, RABBITMQ_URL: "amqp://worker:test@127.0.0.1:" + proxy.address().port, HEALTH_PORT: "25433",
             KUBECONFIG: kubeconfig, KUBERNETES_NAMESPACE: "forgepods", WORKSPACE_S3_BUCKET: "test",
             AWS_REGION: "us-east-1", WORKSPACE_BASE_DOMAIN: "test.local", RECONCILIATION_INTERVAL_SECONDS: "1",
@@ -119,6 +120,11 @@ test("worker lifecycle with PostgreSQL, RabbitMQ and simulated Kubernetes", {tim
         && cluster.objects.get("ingresses/" + name).spec.rules[0].host !== "wrong.local", "drift repair");
     assert.equal(cluster.creations.length, originalCount);
 
+    assert.equal(cluster.objects.get(pod).spec.runtimeClassName, "forgepods-sandbox");
+    const skip = "eks.amazonaws.com/skip-containers";
+    delete cluster.objects.get(pod).metadata.annotations[skip];
+    await eventually(() => cluster.objects.get(pod)?.metadata.annotations?.[skip] === "code-server",
+        "storage identity exclusion repaired");
     const broken = cluster.objects.get(pod);
     broken.status = { phase: "Failed" };
     await eventually(() => cluster.objects.get(pod)?.status.phase === "Running", "failed Pod replacement");

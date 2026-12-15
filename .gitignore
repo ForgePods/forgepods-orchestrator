@@ -3,3 +3,4 @@ dist/
 .env
 *.log
 *.md
+!k8s/README.md

@@ -19,6 +19,7 @@ export const envSchema = z.object({
         .string()
         .min(1)
         .default("forgepods-workspace"),
+    WORKSPACE_RUNTIME_CLASS: z.string().max(63).regex(/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/).optional(),
     WORKSPACE_BASE_DOMAIN: z.string().min(1),
     KUBERNETES_INGRESS_CLASS: z.string().min(1).default("nginx"),
     WORKSPACE_TLS_SECRET_NAME: z.preprocess(
@@ -35,6 +36,9 @@ export const envSchema = z.object({
         .int()
         .positive()
         .default(30),
+}).refine(config => config.NODE_ENV !== "production" || config.WORKSPACE_RUNTIME_CLASS, {
+    path: ["WORKSPACE_RUNTIME_CLASS"],
+    message: "Configure an installed sandbox RuntimeClass before starting the production worker",
 });
 
 export type EnvType = z.infer<typeof envSchema>;

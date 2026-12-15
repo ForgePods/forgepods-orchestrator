@@ -18,6 +18,7 @@ export const workspaceResourcesConfig: WorkspaceResourcesConfig = {
     namespace: env.KUBERNETES_NAMESPACE,
     s3Bucket: env.WORKSPACE_S3_BUCKET,
     awsRegion: env.AWS_REGION,
+    ...(env.WORKSPACE_RUNTIME_CLASS ? { runtimeClassName: env.WORKSPACE_RUNTIME_CLASS } : {}),
     storageImage: env.WORKSPACE_STORAGE_IMAGE,
     serviceAccountName: env.WORKSPACE_SERVICE_ACCOUNT_NAME,
     syncIntervalSeconds: env.WORKSPACE_SYNC_INTERVAL_SECONDS,

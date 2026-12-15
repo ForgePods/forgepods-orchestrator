@@ -23,6 +23,7 @@ export type WorkspacePodConfig = {
     storageImage: string;
     serviceAccountName: string;
     syncIntervalSeconds?: number;
+    runtimeClassName?: string;
 };
 
 export function getWorkspaceResourceName(forgeId: string): string {
@@ -38,6 +39,17 @@ export function getWorkspaceLabels(context: WorkspaceContext) {
     };
 }
 
+const containerSecurity = {
+    allowPrivilegeEscalation: false,
+    capabilities: { drop: ["ALL"] },
+    readOnlyRootFilesystem: true,
+};
+
+const storageResources = {
+    requests: { cpu: "50m", memory: "128Mi", "ephemeral-storage": "64Mi" },
+    limits: { cpu: "500m", memory: "512Mi", "ephemeral-storage": "256Mi" },
+};
+
 export function buildWorkspacePod(
     context: WorkspaceContext,
     config: WorkspacePodConfig,
@@ -47,6 +59,8 @@ export function buildWorkspacePod(
     const syncIntervalSeconds = config.syncIntervalSeconds ?? 10;
     const labels = getWorkspaceLabels(context);
     const storageEnvironment = [
+        { name: "HOME", value: "/tmp" },
+        { name: "AWS_EC2_METADATA_DISABLED", value: "true" },
         {
             name: "AWS_REGION",
             value: config.awsRegion,
@@ -69,9 +83,23 @@ export function buildWorkspacePod(
         spec: {
             serviceAccountName: config.serviceAccountName,
             automountServiceAccountToken: false,
+            enableServiceLinks: false,
+            ...(config.runtimeClassName ? { runtimeClassName: config.runtimeClassName } : {}),
+            // Let Kubernetes make the PVC writable without running restore as root.
+            securityContext: {
+                runAsNonRoot: true,
+                runAsUser: 1000,
+                runAsGroup: 1000,
+                fsGroup: 1000,
+                fsGroupChangePolicy: "OnRootMismatch",
+                seccompProfile: { type: "RuntimeDefault" },
+            },
             restartPolicy: "Always",
             terminationGracePeriodSeconds: 30,
             volumes: [
+                { name: "editor-home", emptyDir: { sizeLimit: "512Mi" } },
+                { name: "editor-tmp", emptyDir: { sizeLimit: "256Mi" } },
+                { name: "storage-tmp", emptyDir: { sizeLimit: "128Mi" } },
                 {
                     name: "workspace",
                     persistentVolumeClaim: { claimName: resourceName },
@@ -81,6 +109,9 @@ export function buildWorkspacePod(
                 {
                     name: "restore-workspace",
                     image: config.storageImage,
+                    securityContext: containerSecurity,
+                    resources: storageResources,
+                    workingDir: "/tmp",
                     imagePullPolicy: "IfNotPresent",
                     command: ["/bin/sh", "-c"],
                     args: [
@@ -89,13 +120,13 @@ export function buildWorkspacePod(
                             "if [ ! -f /data/restored ]; then",
                             "  mkdir -p /data/files",
                             '  aws s3 sync "$WORKSPACE_S3_URI" /data/files --delete',
-                            "  chown -R 1000:1000 /data/files",
                             "  touch /data/restored",
                             "fi",
                         ].join("\n"),
                     ],
                     env: storageEnvironment,
                     volumeMounts: [
+                        { name: "storage-tmp", mountPath: "/tmp" },
                         {
                             name: "workspace",
                             mountPath: "/data",
@@ -108,8 +139,11 @@ export function buildWorkspacePod(
                     name: "code-server",
                     image: context.template.workspaceImage,
                     env: [{ name: "CS_DISABLE_PROXY", value: "1" }],
-                    securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } },
-                    resources: { requests: { cpu: "100m", memory: "256Mi" }, limits: { cpu: "1", memory: "1Gi" } },
+                    securityContext: containerSecurity,
+                    resources: {
+                        requests: { cpu: "100m", memory: "256Mi", "ephemeral-storage": "128Mi" },
+                        limits: { cpu: "1", memory: "1Gi", "ephemeral-storage": "1Gi" },
+                    },
                     imagePullPolicy: "IfNotPresent",
                     ports: [
                         {
@@ -128,6 +162,8 @@ export function buildWorkspacePod(
                         failureThreshold: 30,
                     },
                     volumeMounts: [
+                        { name: "editor-home", mountPath: "/home/node" },
+                        { name: "editor-tmp", mountPath: "/tmp" },
                         {
                             name: "workspace",
                             mountPath: "/workspace",
@@ -138,6 +174,9 @@ export function buildWorkspacePod(
                 {
                     name: "sync-workspace",
                     image: config.storageImage,
+                    securityContext: containerSecurity,
+                    resources: storageResources,
+                    workingDir: "/tmp",
                     imagePullPolicy: "IfNotPresent",
                     command: ["/bin/sh", "-c"],
                     args: [
@@ -151,6 +190,7 @@ export function buildWorkspacePod(
                     ],
                     env: storageEnvironment,
                     volumeMounts: [
+                        { name: "storage-tmp", mountPath: "/tmp" },
                         {
                             name: "workspace",
                             mountPath: "/data",
@@ -159,6 +199,27 @@ export function buildWorkspacePod(
                     ],
                 },
             ],
+        },
+    };
+}
+
+// Derive the final upload from the desired Pod, never from the live, mutated Pod.
+export function buildFlushPod(pod: V1Pod): V1Pod {
+    const { initContainers: _restore, containers, volumes, ...shared } = pod.spec!;
+    const sync = containers.find(container => container.name === "sync-workspace")!;
+    return {
+        apiVersion: "v1",
+        kind: "Pod",
+        metadata: {
+            name: pod.metadata!.name + "-flush",
+            namespace: pod.metadata!.namespace!,
+            labels: { ...pod.metadata!.labels, "app.kubernetes.io/name": "forgepods-flush" },
+        },
+        spec: {
+            ...shared,
+            restartPolicy: "Never",
+            volumes: volumes!.filter(volume => sync.volumeMounts!.some(mount => mount.name === volume.name)),
+            containers: [{ ...sync, args: [finalUpload] }],
         },
     };
 }

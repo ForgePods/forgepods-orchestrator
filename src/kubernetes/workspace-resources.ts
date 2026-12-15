@@ -4,7 +4,7 @@ import { isKubernetesApiError } from "./api-error.js";
 import { coreV1Api as core, networkingV1Api as network } from "./client.js";
 import { isWorkspacePodReady } from "./workspace-readiness.js";
 import { buildWorkspaceIngress, type WorkspaceIngressConfig } from "./resources/workspace-ingress.js";
-import { buildWorkspacePod, getWorkspaceResourceName, finalUpload, type WorkspacePodConfig } from "./resources/workspace-pod.js";
+import { buildWorkspacePod, getWorkspaceResourceName, buildFlushPod, type WorkspacePodConfig } from "./resources/workspace-pod.js";
 import { buildWorkspaceService } from "./resources/workspace-service.js";
 
 export type WorkspaceResourcesConfig = WorkspacePodConfig & WorkspaceIngressConfig;
@@ -89,6 +89,7 @@ export function workspaceResources(context: WorkspaceContext, config: WorkspaceR
             exists: Boolean(live || route || endpoint || volume || flush),
             ready: Boolean(live && !live.metadata?.deletionTimestamp && isWorkspacePodReady(live)
                 && matches(live.metadata?.labels, pod.metadata?.labels)
+                && matches(live.metadata?.annotations, pod.metadata?.annotations)
                 && matches(live.spec, pod.spec) && endpoint && serviceMatches(endpoint, service)
                 && route && ingressMatches(route, ingress) && volume && !flush),
         };
@@ -109,7 +110,8 @@ export function workspaceResources(context: WorkspaceContext, config: WorkspaceR
         if (!volume) await core.createNamespacedPersistentVolumeClaim({ ...location, body: claim });
         const replace = live && (live.metadata?.deletionTimestamp || live.status?.phase === "Failed"
             || live.status?.phase === "Succeeded" || !matches(live.spec, pod.spec)
-            || !matches(live.metadata?.labels, pod.metadata?.labels));
+            || !matches(live.metadata?.labels, pod.metadata?.labels)
+            || !matches(live.metadata?.annotations, pod.metadata?.annotations));
         if (replace) await removePod(location);
         if (!live || replace) await core.createNamespacedPod({ ...location, body: pod });
 
@@ -134,18 +136,7 @@ export function workspaceResources(context: WorkspaceContext, config: WorkspaceR
             flush = null;
         }
         if (!flush) {
-            const sync = pod.spec!.containers.find(container => container.name === "sync-workspace")!;
-            await core.createNamespacedPod({ ...flushLocation, body: {
-                metadata: { ...pod.metadata, name: flushLocation.name,
-                    labels: { ...pod.metadata?.labels, "app.kubernetes.io/name": "forgepods-flush" } },
-                spec: {
-                    serviceAccountName: config.serviceAccountName,
-                    automountServiceAccountToken: false,
-                    restartPolicy: "Never",
-                    volumes: pod.spec!.volumes!,
-                    containers: [{ ...sync, args: [finalUpload] }],
-                },
-            } });
+            await core.createNamespacedPod({ ...flushLocation, body: buildFlushPod(pod) });
         }
         await until(readFlush, result => {
             if (!result || result.status?.phase === "Failed") throw new Error("Final S3 sync failed; workspace volume retained");

@@ -75,3 +75,4 @@ metadata:
   labels:
     app.kubernetes.io/name: forgepods-workspace
     app.kubernetes.io/part-of: forgepods
+automountServiceAccountToken: false
