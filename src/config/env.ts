@@ -11,10 +11,14 @@ export const envSchema = z.object({
     KUBERNETES_NAMESPACE: z.string().min(1).default("forgepods"),
     AWS_REGION: z.string().min(1),
     WORKSPACE_S3_BUCKET: z.string().min(1),
-    WORKSPACE_STORAGE_IMAGE: z
-        .string()
-        .min(1)
-        .default("amazon/aws-cli:2"),
+    // Older development .env files used the stock CLI, which cannot run snapshots.
+    WORKSPACE_STORAGE_IMAGE: z.preprocess(
+        value => value === "amazon/aws-cli:2" ? undefined : value,
+        z.string().min(1)
+            .refine(image => !/^(?:docker.io\/)?amazon\/aws-cli(?:[:@]|$)/.test(image),
+                "Use the ForgePods snapshot image")
+            .default("forgepods-storage:snapshots-v1"),
+    ),
     WORKSPACE_SERVICE_ACCOUNT_NAME: z
         .string()
         .min(1)
@@ -30,7 +34,7 @@ export const envSchema = z.object({
         .number()
         .int()
         .positive()
-        .default(10),
+        .default(60),
     RECONCILIATION_INTERVAL_SECONDS: z.coerce
         .number()
         .int()

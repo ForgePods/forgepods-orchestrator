@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildWorkspacePod, buildFlushPod, finalUpload } from "../dist/kubernetes/resources/workspace-pod.js";
+import { buildWorkspacePod, buildFlushPod } from "../dist/kubernetes/resources/workspace-pod.js";
 
 const context = {
     forge: { id: "fixture" },
@@ -49,7 +49,7 @@ test("editor has private scratch space and no access to storage credentials or r
     const mounts = Object.fromEntries(editor.volumeMounts.map(v => [v.mountPath, v]));
     assert.deepEqual(Object.keys(mounts).sort(), ["/home/node", "/tmp", "/workspace"]);
     assert.equal(mounts["/workspace"].subPath, "files");
-    assert.doesNotMatch(restore.args[0], /chown/);
+    assert.deepEqual(restore.args, ["restore"]);
     for (const helper of [restore, sync, flush.spec.containers[0]]) {
         assert.ok(helper.env.some(v => v.name === "AWS_EC2_METADATA_DISABLED" && v.value === "true"));
         assert.notEqual(helper.volumeMounts.find(m => m.mountPath === "/tmp").name, mounts["/tmp"].name);
@@ -59,8 +59,7 @@ test("editor has private scratch space and no access to storage credentials or r
     assert.equal(flush.spec.restartPolicy, "Never");
     assert.equal(flush.spec.initContainers, undefined);
     assert.equal(flush.spec.containers.length, 1);
-    assert.deepEqual(flush.spec.containers[0].args, [finalUpload]);
-    assert.match(finalUpload, /--no-follow-symlinks/);
+    assert.deepEqual(flush.spec.containers[0].args, ["stop"]);
 });
 
 test("production cannot silently fall back to the default runtime", async () => {

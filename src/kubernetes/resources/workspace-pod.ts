@@ -1,18 +1,7 @@
 import type { V1Pod } from "@kubernetes/client-node";
 import type { WorkspaceContext } from "../../database/workspace-repository.js";
 
-const uploadOptions = '--no-follow-symlinks --exclude "node_modules/*" --exclude "dist/*" --exclude "build/*" --exclude ".git/*"';
-export const uploadFiles = `aws s3 sync /data/files "$WORKSPACE_S3_URI" --delete ${uploadOptions}`;
-// A same-size edit can fall inside S3's timestamp resolution. Force the final file
-// copies, then propagate deletions while the editor is offline.
-export const finalUpload = [
-    "set -eu",
-    "if [ -f /data/restored ]; then",
-    `  aws s3 cp /data/files "$WORKSPACE_S3_URI" --recursive ${uploadOptions}`,
-    `  ${uploadFiles}`,
-    "fi",
-].join("\n");
-
+const snapshotCommand = ["python", "/opt/forgepods/snapshot.py"];
 
 export const WORKSPACE_IDE_PORT = 8080;
 
@@ -46,8 +35,8 @@ const containerSecurity = {
 };
 
 const storageResources = {
-    requests: { cpu: "50m", memory: "128Mi", "ephemeral-storage": "64Mi" },
-    limits: { cpu: "500m", memory: "512Mi", "ephemeral-storage": "256Mi" },
+    requests: { cpu: "50m", memory: "128Mi", "ephemeral-storage": "1536Mi" },
+    limits: { cpu: "500m", memory: "512Mi", "ephemeral-storage": "2Gi" },
 };
 
 export function buildWorkspacePod(
@@ -56,7 +45,7 @@ export function buildWorkspacePod(
 ): V1Pod {
     const resourceName = getWorkspaceResourceName(context.forge.id);
     const workspaceS3Uri = `s3://${config.s3Bucket}/code/${context.forge.id}/`;
-    const syncIntervalSeconds = config.syncIntervalSeconds ?? 10;
+    const syncIntervalSeconds = config.syncIntervalSeconds ?? 60;
     const labels = getWorkspaceLabels(context);
     const storageEnvironment = [
         { name: "HOME", value: "/tmp" },
@@ -99,7 +88,7 @@ export function buildWorkspacePod(
             volumes: [
                 { name: "editor-home", emptyDir: { sizeLimit: "512Mi" } },
                 { name: "editor-tmp", emptyDir: { sizeLimit: "256Mi" } },
-                { name: "storage-tmp", emptyDir: { sizeLimit: "128Mi" } },
+                { name: "storage-tmp", emptyDir: { sizeLimit: "1536Mi" } },
                 {
                     name: "workspace",
                     persistentVolumeClaim: { claimName: resourceName },
@@ -113,17 +102,8 @@ export function buildWorkspacePod(
                     resources: storageResources,
                     workingDir: "/tmp",
                     imagePullPolicy: "IfNotPresent",
-                    command: ["/bin/sh", "-c"],
-                    args: [
-                        [
-                            "set -eu",
-                            "if [ ! -f /data/restored ]; then",
-                            "  mkdir -p /data/files",
-                            '  aws s3 sync "$WORKSPACE_S3_URI" /data/files --delete',
-                            "  touch /data/restored",
-                            "fi",
-                        ].join("\n"),
-                    ],
+                    command: snapshotCommand,
+                    args: ["restore"],
                     env: storageEnvironment,
                     volumeMounts: [
                         { name: "storage-tmp", mountPath: "/tmp" },
@@ -178,16 +158,8 @@ export function buildWorkspacePod(
                     resources: storageResources,
                     workingDir: "/tmp",
                     imagePullPolicy: "IfNotPresent",
-                    command: ["/bin/sh", "-c"],
-                    args: [
-                        [
-                            "set -eu",
-                            "while true; do",
-                            `  sleep ${syncIntervalSeconds}`,
-                            `  ${uploadFiles}`,
-                            "done",
-                        ].join("\n"),
-                    ],
+                    command: snapshotCommand,
+                    args: ["sync", "--interval", String(syncIntervalSeconds)],
                     env: storageEnvironment,
                     volumeMounts: [
                         { name: "storage-tmp", mountPath: "/tmp" },
@@ -219,7 +191,7 @@ export function buildFlushPod(pod: V1Pod): V1Pod {
             ...shared,
             restartPolicy: "Never",
             volumes: volumes!.filter(volume => sync.volumeMounts!.some(mount => mount.name === volume.name)),
-            containers: [{ ...sync, args: [finalUpload] }],
+            containers: [{ ...sync, args: ["stop"] }],
         },
     };
 }

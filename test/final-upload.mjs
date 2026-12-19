@@ -1,29 +1,22 @@
 import assert from "node:assert/strict";
-import {spawnSync} from "node:child_process";
-import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
-import {tmpdir} from "node:os";
-import {join} from "node:path";
 import test from "node:test";
-import {finalUpload} from "../dist/kubernetes/resources/workspace-pod.js";
+import {buildWorkspacePod, buildFlushPod} from "../dist/kubernetes/resources/workspace-pod.js";
 
-test("final upload skips incomplete restores and propagates AWS CLI failures", async t => {
-    const folder = await mkdtemp(join(tmpdir(), "forgepods-sync-"));
-    t.after(() => rm(folder, {recursive: true, force: true}));
-    const log = join(folder, "calls");
-    await writeFile(log, "");
-    await writeFile(join(folder, "aws"), '#!/bin/sh\necho "$2" >> "$LOG"\n[ "$2" != "$FAIL" ]\n', {mode: 0o755});
-    function run(fail = "") {
-        return spawnSync("sh", ["-c", finalUpload.replaceAll("/data/", '"$VOLUME"/')], {
-            env: {...process.env, VOLUME: folder, WORKSPACE_S3_URI: "s3://test/code/fixture/",
-                PATH: folder + ":" + process.env.PATH, LOG: log, FAIL: fail},
-        }).status;
+test("restore, autosave and offline Stop use the snapshot image and bounded scratch space", () => {
+    const pod = buildWorkspacePod({
+        forge: {id: "fixture"}, workspace: {id: "ws"}, template: {workspaceImage: "editor:test"},
+    }, {
+        namespace: "forgepods", s3Bucket: "sample", awsRegion: "us-east-1",
+        storageImage: "snapshots:v1", serviceAccountName: "forgepods-workspace", syncIntervalSeconds: 17,
+    });
+    const flush = buildFlushPod(pod);
+    const helpers = [pod.spec.initContainers[0], pod.spec.containers[1], flush.spec.containers[0]];
+    assert.deepEqual(helpers.map(c => c.args), [["restore"], ["sync", "--interval", "17"], ["stop"]]);
+    for (const helper of helpers) {
+        assert.equal(helper.image, "snapshots:v1");
+        assert.deepEqual(helper.command, ["python", "/opt/forgepods/snapshot.py"]);
+        assert.equal(helper.env.find(e => e.name === "WORKSPACE_S3_URI").value, "s3://sample/code/fixture/");
+        assert.equal(helper.resources.limits["ephemeral-storage"], "2Gi");
     }
-    assert.equal(run(), 0);
-    assert.equal(await readFile(log, "utf8"), "");
-    await writeFile(join(folder, "restored"), "");
-    assert.equal(run("cp"), 1);
-    assert.equal(await readFile(log, "utf8"), "cp\n");
-    assert.equal(run("sync"), 1);
-    assert.equal(run(), 0);
-    assert.equal(await readFile(log, "utf8"), "cp\ncp\nsync\ncp\nsync\n");
+    assert.equal(flush.spec.volumes.find(v => v.name === "storage-tmp").emptyDir.sizeLimit, "1536Mi");
 });
