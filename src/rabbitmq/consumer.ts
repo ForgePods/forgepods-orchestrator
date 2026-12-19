@@ -1,3 +1,6 @@
+import { report } from "../sentry.js";
+import { commands } from "../metrics.js";
+import { log, errorType } from "../logger.js";
 import type { ConfirmChannel, ConsumeMessage } from "amqplib";
 import {
     workspaceCommandsSchema,
@@ -59,7 +62,7 @@ async function processMessage(
     try {
         payload = JSON.parse(message.content.toString("utf8"));
     } catch (error) {
-        console.error("Workspace command contains invalid JSON:", error);
+        log.error({ errorType: errorType(error) }, "Workspace command contains invalid JSON");
         await moveToDeadLetterQueue(channel, message);
         return;
     }
@@ -67,26 +70,29 @@ async function processMessage(
     const parsedCommand = workspaceCommandsSchema.safeParse(payload);
 
     if (!parsedCommand.success) {
-        console.error(
-            "Workspace command validation failed:",
-            parsedCommand.error.issues,
-        );
+        log.error("Workspace command validation failed");
         await moveToDeadLetterQueue(channel, message);
         return;
     }
 
+    const command = { ...parsedCommand.data, jobId: message.properties.messageId };
+    const started = Date.now();
     try {
         await handler(parsedCommand.data);
+        commands.inc({ command: command.type, outcome: "handled" });
+        log.info({ ...command, durationMs: Date.now() - started }, "Command handled");
         channel.ack(message);
     } catch (error) {
         const currentAttempt = getPreviousFailureCount(message) + 1;
 
-        console.error(
-            `Workspace command processing failed on attempt ${currentAttempt}:`,
-            error,
-        );
+        const exhausted = currentAttempt >= MAX_WORKSPACE_COMMAND_ATTEMPTS;
+        commands.inc({ command: command.type, outcome: exhausted ? "exhausted" : "retry" });
+        const level = exhausted ? "error" : "warn";
+        log[level]({ ...command, attempt: currentAttempt, errorType: errorType(error) },
+            exhausted ? "Command retries exhausted" : "Command will retry");
 
-        if (currentAttempt >= MAX_WORKSPACE_COMMAND_ATTEMPTS) {
+        if (exhausted) {
+            report(error);
             await moveToDeadLetterQueue(channel, message);
             return;
         }
@@ -111,10 +117,8 @@ export async function consumeWorkspaceCommands(
             }
 
             const delivery = processMessage(channel, message, handler).catch((error) => {
-                console.error(
-                    "Workspace command delivery failed unexpectedly:",
-                    error,
-                );
+                report(error);
+                log.error({ errorType: errorType(error) }, "Command delivery failed");
                 process.emit("SIGTERM");
             }).finally(() => pending.delete(delivery));
             pending.add(delivery);
@@ -122,7 +126,7 @@ export async function consumeWorkspaceCommands(
         { noAck: false },
     );
 
-    console.log("Workspace command consumer started successfully");
+    log.info("Workspace command consumer started successfully");
     return async () => {
         try {
             await channel.cancel(consumerTag);

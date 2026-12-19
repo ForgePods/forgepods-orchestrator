@@ -79,7 +79,7 @@ test("worker lifecycle with PostgreSQL, RabbitMQ and simulated Kubernetes", {tim
     let output = "";
     async function boot() {
         worker = spawn(process.execPath, ["dist/index.js"], {env: {...process.env,
-            NODE_ENV: "production", WORKSPACE_RUNTIME_CLASS: "forgepods-sandbox",
+            NODE_ENV: "production", SENTRY_DSN: "", WORKSPACE_RUNTIME_CLASS: "forgepods-sandbox",
             DATABASE_URL: database, RABBITMQ_URL: "amqp://worker:test@127.0.0.1:" + proxy.address().port, HEALTH_PORT: "25433",
             KUBECONFIG: kubeconfig, KUBERNETES_NAMESPACE: "forgepods", WORKSPACE_S3_BUCKET: "test",
             AWS_REGION: "us-east-1", WORKSPACE_BASE_DOMAIN: "test.local", RECONCILIATION_INTERVAL_SECONDS: "1",
@@ -110,6 +110,10 @@ test("worker lifecycle with PostgreSQL, RabbitMQ and simulated Kubernetes", {tim
     await desired("running");
     await command("START_WORKSPACE");
     await eventually(async () => await status() === "ready", "start");
+    const metrics = await (await fetch(health + "/metrics")).text();
+    assert.match(metrics, /forgepods_active_workspaces 1/);
+    assert.match(metrics, /forgepods_workspace_start_duration_seconds_count 1/);
+    assert.ok(!metrics.includes(workspace));
     await command("START_WORKSPACE");
     await command("DELETE_WORKSPACE"); // stale delete for an active Forge
     const originalCount = cluster.creations.length;

@@ -1,3 +1,6 @@
+import { report, flushReports } from "./sentry.js";
+import { register } from "@prometheus-io/client";
+import { log, errorType } from "./logger.js";
 import { createServer } from "node:http";
 import { env } from "./config/env.js";
 import pool, { connectDatabase } from "./database/connectDB.js";
@@ -13,7 +16,16 @@ let stopping = false;
 let stopConsumer: (() => Promise<void>) | undefined;
 let stopReconciler: (() => Promise<void>) | undefined;
 
-const health = createServer((request, response) => {
+const health = createServer(async (request, response) => {
+    if (request.url === "/metrics") {
+        try {
+            response.setHeader("Content-Type", register.contentType);
+            response.end(await register.metrics());
+        } catch {
+            response.writeHead(503).end();
+        }
+        return;
+    }
     if (request.url === "/healthz") response.writeHead(200).end("alive");
     else if (request.url === "/readyz") response.writeHead(ready ? 200 : 503).end(ready ? "ready" : "unavailable");
     else response.writeHead(404).end();
@@ -48,10 +60,12 @@ async function shutdown() {
         try {
             await close();
         } catch (error) {
-            console.error("Worker shutdown failed", error);
+            report(error);
+            log.error({ errorType: errorType(error) }, "Worker shutdown failed");
             process.exitCode = 1;
         }
     }
+    await flushReports();
     health.close();
     clearTimeout(deadline);
 }
@@ -61,7 +75,8 @@ const startup = start();
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 startup.catch(error => {
-    console.error("Worker startup failed", error);
+    report(error);
+    log.error({ errorType: errorType(error) }, "Worker startup failed");
     process.exitCode = 1;
     void shutdown();
 });

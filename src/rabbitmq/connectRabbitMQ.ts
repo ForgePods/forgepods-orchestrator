@@ -1,3 +1,4 @@
+import { log, errorType } from "../logger.js";
 import amqp, { type ChannelModel } from "amqplib";
 import { env } from "../config/env.js";
 
@@ -13,21 +14,21 @@ export async function connectRabbitMQ(): Promise<ChannelModel> {
     const activeConnection = await amqp.connect(env.RABBITMQ_URL);
 
     activeConnection.on("error", (error) => {
-        console.error("RabbitMQ connection error:", error);
+        log.error({ errorType: errorType(error) }, "RabbitMQ connection error");
     });
 
     activeConnection.on("close", () => {
         connection = null;
 
         if (!closing) {
-            console.error("RabbitMQ connection closed unexpectedly");
+            log.error("RabbitMQ connection closed unexpectedly");
             process.exitCode = 1;
             process.emit("SIGTERM");
         }
     });
 
     connection = activeConnection;
-    console.log("RabbitMQ connected successfully");
+    log.info("RabbitMQ connected successfully");
 
     return activeConnection;
 }

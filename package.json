@@ -25,6 +25,8 @@
   },
   "dependencies": {
     "@kubernetes/client-node": "^1.4.0",
+    "@prometheus-io/client": "^0.16.1",
+    "@sentry/node": "^11.28.0",
     "amqplib": "^2.0.1",
     "dotenv": "^17.4.2",
     "pg": "^8.22.0",

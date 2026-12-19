@@ -1,0 +1,46 @@
+# Discovery needs pod metadata only in the application namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: discover-metrics
+  namespace: forgepods
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: discover-metrics
+  namespace: forgepods
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: discover-metrics
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: forgepods-logging
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-ingress
+  namespace: forgepods
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [forgepods-api, forgepods-jobs, forgepods-orchestrator]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: forgepods-logging
+          podSelector:
+            matchLabels: {app: prometheus}
+      ports:
+        - {port: 8081}
+    - ports:
+        - {port: 3001}

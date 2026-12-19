@@ -1,3 +1,4 @@
+import { log, errorType } from "../logger.js";
 import pg from "pg";
 import { env } from "../config/env.js";
 
@@ -6,14 +7,14 @@ const pool = new pg.Pool({
 });
 
 pool.on("error", (error) => {
-    console.error("Unexpected database connection error:", error);
+    log.error({ errorType: errorType(error) }, "Unexpected database connection error");
     process.exitCode = 1;
     process.emit("SIGTERM");
 });
 
 export async function connectDatabase(): Promise<void> {
     await pool.query("SELECT 1");
-    console.log("Database connected successfully");
+    log.info("Database connected successfully");
 }
 
 export default pool;

@@ -1,3 +1,5 @@
+import { report } from "../sentry.js";
+import { log, errorType } from "../logger.js";
 import type { WorkspaceCommands } from "../contracts/workspace-commands.js";
 import {
     getWorkspaceContext,
@@ -63,9 +65,7 @@ async function reconcileWorkspace(
         return;
     }
 
-    console.log(
-        `Reconciling workspace ${workspaceId} with ${command.type}`,
-    );
+    log.info(command, "Reconciling workspace");
     await handleCommand(command);
 }
 
@@ -92,10 +92,8 @@ async function runReconciliationPass(
                     handleCommand,
                 );
             } catch (error) {
-                console.error(
-                    `Failed to reconcile workspace ${workspaceId}`,
-                    error,
-                );
+                report(error);
+                log.error({ workspaceId, errorType: errorType(error) }, "Workspace reconciliation failed");
             }
         }
 
@@ -130,7 +128,8 @@ export function startWorkspaceReconciler(
                 () => stopped,
             );
         } catch (error) {
-            console.error("Workspace reconciliation pass failed", error);
+            report(error);
+            log.error({ errorType: errorType(error) }, "Workspace reconciliation pass failed");
         } finally {
             if (!stopped) {
                 timer = setTimeout(() => { active = run(); }, options.intervalMs);
@@ -138,7 +137,7 @@ export function startWorkspaceReconciler(
         }
     };
 
-    console.log("Workspace reconciler started successfully");
+    log.info("Workspace reconciler started successfully");
     active = run();
 
     return {

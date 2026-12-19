@@ -18,6 +18,8 @@ spec:
       containers:
         - name: worker
           image: forgepods-orchestrator:local
+          ports:
+            - {name: metrics, containerPort: 8081}
           envFrom:
             - secretRef:
                 name: forgepods-worker-env

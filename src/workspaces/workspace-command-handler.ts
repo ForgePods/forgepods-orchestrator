@@ -1,3 +1,4 @@
+import { log } from "../logger.js";
 import type { WorkspaceCommands } from "../contracts/workspace-commands.js";
 import {
     getWorkspaceContext,
@@ -18,7 +19,7 @@ async function runWorkspaceCommand(
     const context = await getWorkspaceContext(command.workspaceId);
 
     if (!context) {
-        console.warn(`Workspace ${command.workspaceId} was not found`);
+        log.warn({ workspaceId: command.workspaceId }, "Workspace not found");
         return;
     }
 

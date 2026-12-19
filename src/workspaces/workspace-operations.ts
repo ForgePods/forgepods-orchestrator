@@ -1,3 +1,5 @@
+import { startup } from "../metrics.js";
+import { log } from "../logger.js";
 import { env } from "../config/env.js";
 import {
     getWorkspaceContext,
@@ -44,6 +46,8 @@ async function updateRuntime(
     if (!updated) {
         throw new Error(`Workspace ${context.workspace.id} was not found`);
     }
+    const level = update.status === "error" ? "error" : "info";
+    log[level]({ workspaceId: context.workspace.id, status: update.status }, "Workspace state changed");
 }
 
 async function markWorkspaceError(
@@ -70,6 +74,7 @@ async function startWorkspace(context: WorkspaceContext): Promise<void> {
     try {
         const resources = workspaceResources(context, workspaceResourcesConfig);
         if (context.workspace.status === "ready" && (await resources.state()).ready) return;
+        const recordStartup = startup.startTimer();
         await updateRuntime(context, {
             status: "starting",
             errorMessage: null,
@@ -112,6 +117,7 @@ async function startWorkspace(context: WorkspaceContext): Promise<void> {
             errorMessage: null,
             lastStartedAt: new Date(),
         });
+        recordStartup();
     } catch (error) {
         await markWorkspaceError(context, error);
         throw error;

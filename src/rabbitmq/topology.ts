@@ -1,3 +1,4 @@
+import { log, errorType } from "../logger.js";
 import type { ChannelModel, ConfirmChannel } from "amqplib";
 
 export const WORKSPACE_COMMAND_EXCHANGE = "workspace.commands";
@@ -29,14 +30,14 @@ export async function setupRabbitMQTopology(
     const activeChannel = await connection.createConfirmChannel();
 
     activeChannel.on("error", (error) => {
-        console.error("RabbitMQ channel error:", error);
+        log.error({ errorType: errorType(error) }, "RabbitMQ channel error");
     });
 
     activeChannel.on("close", () => {
         channel = null;
 
         if (!closing) {
-            console.error("RabbitMQ channel closed unexpectedly");
+            log.error("RabbitMQ channel closed unexpectedly");
             process.exitCode = 1;
             process.emit("SIGTERM");
         }
@@ -104,7 +105,7 @@ export async function setupRabbitMQTopology(
     );
 
     channel = activeChannel;
-    console.log("RabbitMQ topology configured successfully");
+    log.info("RabbitMQ topology configured successfully");
 
     return activeChannel;
 }
