@@ -147,7 +147,7 @@ test("worker lifecycle with PostgreSQL, RabbitMQ and simulated Kubernetes", {tim
     const exit = once(worker, "exit");
     worker.kill("SIGTERM");
     await eventually(async () => (await fetch(health + "/readyz")).status === 503, "draining readiness");
-    cluster.objects.get(pod).status.conditions[0].status = "True";
+    // The editor never becomes ready. Stop must still finish before the startup timeout.
     assert.equal((await exit)[0], 0);
     assert.equal(await status(), "stopped");
     assert.equal(cluster.objects.size, 0);

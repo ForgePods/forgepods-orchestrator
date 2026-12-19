@@ -1,5 +1,5 @@
 import type { V1ContainerStatus, V1Pod } from "@kubernetes/client-node";
-import type { WorkspaceContext } from "../database/workspace-repository.js";
+import { getWorkspaceContext, type WorkspaceContext } from "../database/workspace-repository.js";
 import { isKubernetesApiError } from "./api-error.js";
 import { coreV1Api } from "./client.js";
 import { getWorkspaceResourceName } from "./resources/workspace-pod.js";
@@ -70,7 +70,7 @@ export async function waitForWorkspacePodReady(
     context: WorkspaceContext,
     namespace: string,
     options: WorkspaceReadinessOptions = {},
-): Promise<V1Pod> {
+): Promise<void> {
     const timeoutMs = options.timeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     const pollIntervalMs =
         options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
@@ -91,7 +91,7 @@ export async function waitForWorkspacePodReady(
             });
 
             if (isWorkspacePodReady(pod)) {
-                return pod;
+                return;
             }
 
             if (pod.status?.phase === "Failed") {
@@ -109,6 +109,9 @@ export async function waitForWorkspacePodReady(
             lastState = "Pod not found";
         }
 
+        // A queued Stop cannot take the workspace lock until this Start exits.
+        const latest = await getWorkspaceContext(context.workspace.id);
+        if (!latest || latest.workspace.desiredState === "stopped" || latest.forge.status === "deleting") return;
         await wait(pollIntervalMs);
     }
 
