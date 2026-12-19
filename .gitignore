@@ -4,3 +4,5 @@ dist/
 *.log
 *.md
 !k8s/README.md
+
+!k8s/logging/README.md

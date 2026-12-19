@@ -1,0 +1,33 @@
+// Read only platform containers in the forgepods namespace.
+loki.source.file "platform" {
+  targets = [
+    {app = "forgepods-api", __path__ = "/var/log/pods/forgepods_forgepods-api-*/api/*.log"},
+    {app = "forgepods-jobs", __path__ = "/var/log/pods/forgepods_forgepods-jobs-*/jobs/*.log"},
+    {app = "forgepods-mail", __path__ = "/var/log/pods/forgepods_forgepods-mail-*/mail/*.log"},
+    {app = "forgepods-orchestrator", __path__ = "/var/log/pods/forgepods_forgepods-orchestrator-*/worker/*.log"},
+  ]
+  file_match {
+    enabled = true
+  }
+  forward_to = [loki.process.platform.receiver]
+}
+
+loki.process "platform" {
+  // Remove the timestamp and stream prefix added by Kubernetes.
+  stage.cri {}
+  // Ignore plain text from libraries and uncaught stack traces.
+  stage.json {
+    expressions = { level = "level" }
+    drop_malformed = true
+  }
+  stage.label_drop {
+    values = ["filename"]
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -1,0 +1,63 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: ForgePods
+    folder: ForgePods
+    interval: 1m
+    rules:
+      - &rule
+        uid: forgepods-unreachable
+        title: ForgePods metrics unreachable
+        condition: B
+        for: 2m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: No reachable metrics endpoint for {{ $labels.app }}
+        data:
+          - &query
+            refId: A
+            datasourceUid: forgepods-prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model: &model
+              refId: A
+              instant: true
+              range: false
+              expr: |
+                (1 - max by (app) (up{job="forgepods"}))
+                or absent(up{app="forgepods-api"})
+                or absent(up{app="forgepods-jobs"})
+                or absent(up{app="forgepods-orchestrator"})
+          - &threshold
+            refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+      - <<: *rule
+        uid: forgepods-api-errors
+        title: Five or more API server errors in five minutes
+        for: 0s
+        annotations:
+          summary: Check the API logs for HTTP 5xx errors
+        data:
+          - <<: *query
+            model:
+              <<: *model
+              expr: (sum(increase(forgepods_http_requests_total{status=~"5.."}[5m])) >= bool 5) or vector(0)
+          - *threshold
+      - <<: *rule
+        uid: forgepods-exhausted
+        title: Workspace command ran out of retries
+        for: 0s
+        annotations:
+          summary: Check the worker logs for exhausted commands
+        data:
+          - <<: *query
+            model:
+              <<: *model
+              expr: sum(increase(forgepods_commands_total{outcome="exhausted"}[5m])) or vector(0)
+          - *threshold

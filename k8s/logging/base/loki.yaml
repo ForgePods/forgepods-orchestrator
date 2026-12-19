@@ -1,0 +1,30 @@
+auth_enabled: false
+common:
+  path_prefix: /data
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+schema_config:
+  configs:
+    - from: "2024-01-01"
+      store: tsdb
+      object_store: ${STORE:-filesystem}
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+storage_config:
+  filesystem:
+    directory: /data/chunks
+  aws:
+    region: ${AWS_REGION}
+    bucketnames: ${LOKI_BUCKET}
+limits_config:
+  retention_period: 168h
+compactor:
+  working_directory: /data/compactor
+  retention_enabled: true
+  delete_request_store: ${STORE:-filesystem}
+analytics:
+  reporting_enabled: false
